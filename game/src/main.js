@@ -78,6 +78,17 @@ function applyShotPreset() {
     game.state = 'breathing';
     startBreath(game.breath);
     game.breath.phaseTime = 1.8;
+  } else if (shot === 'end') {
+    // The session is over: full moon, dimmest room, "Sleep well".
+    for (const ring of game.rings) {
+      ring.angle = 0;
+      ring.locked = true;
+    }
+    game.dim.level = 3;
+    game.dim.target = 3;
+    game.audio.setLocks(3);
+    game.breath.done = true;
+    game.state = 'done';
   }
 }
 

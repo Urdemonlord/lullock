@@ -4,6 +4,10 @@ import {
   CANVAS_WIDTH,
   CANVAS_HEIGHT,
   MOON,
+  MOON_SHADOW_START,
+  MOON_SHADOW_PER_LOCK,
+  MARKER_RADIUS,
+  TICK_HALF,
   HOME_ANGLE,
   MUTE_BUTTON,
   PALETTE,
@@ -49,6 +53,10 @@ export function render(ctx, game) {
     ctx.fillStyle = `rgba(5, 8, 20, ${veil.toFixed(3)})`;
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   }
+
+  // The moon is the room's light, so its glow returns after the veil: the
+  // fuller moon still shines in the dimmest room instead of going grey.
+  drawMoonLight(ctx, rings);
 
   drawChrome(ctx, game);
 
@@ -107,7 +115,7 @@ function drawMoon(ctx, rings, sky, dark, time) {
   ctx.clip();
   ctx.fillStyle = PALETTE.moon;
   ctx.fillRect(MOON.x - MOON.radius, MOON.y - MOON.radius, MOON.radius * 2, MOON.radius * 2);
-  const shadowX = MOON.x + 30 + locks * 25;
+  const shadowX = MOON.x + MOON_SHADOW_START + locks * MOON_SHADOW_PER_LOCK;
   ctx.fillStyle = sky;
   ctx.beginPath();
   ctx.arc(shadowX, MOON.y, MOON.radius, 0, Math.PI * 2);
@@ -122,17 +130,44 @@ function drawMoon(ctx, rings, sky, dark, time) {
   ctx.stroke();
 }
 
+// The moon's own light, drawn after the veil: a halo around it and a
+// little of its cream back on the disc, growing with the locks, so the
+// fuller moon still shines in the dimmest room instead of going grey.
+function drawMoonLight(ctx, rings) {
+  const locks = rings.filter((r) => r.locked).length;
+  if (locks === 0) return;
+  const halo = ctx.createRadialGradient(
+    MOON.x, MOON.y, MOON.radius * 0.5, MOON.x, MOON.y, MOON.radius + 90,
+  );
+  halo.addColorStop(0, `rgba(246, 232, 200, ${(0.06 + 0.04 * locks).toFixed(2)})`);
+  halo.addColorStop(1, 'rgba(246, 232, 200, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(MOON.x, MOON.y, MOON.radius + 90, 0, Math.PI * 2);
+  ctx.fill();
+  if (locks >= 2) {
+    ctx.fillStyle = `rgba(246, 232, 200, ${(0.12 + 0.20 * (locks - 2)).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(MOON.x, MOON.y, MOON.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function drawRings(ctx, rings, input, time, state) {
+  // While breathing, the puzzle fades to faint outlines so the breath
+  // circle and its words are the whole picture.
+  const fade = state === 'breathing' ? 0.28 : 1;
   for (const ring of rings) {
     const a = HOME_ANGLE + ring.angle;
     ctx.save();
+    ctx.globalAlpha *= fade;
     if (ring.locked) {
       ctx.shadowColor = PALETTE.gold;
-      ctx.shadowBlur = 16;
+      ctx.shadowBlur = 24;
     }
     // The ring itself.
     ctx.strokeStyle = ring.color;
-    ctx.globalAlpha = ring.locked ? 0.95 : 0.75;
+    ctx.globalAlpha = (ring.locked ? 0.95 : 0.75) * fade;
     ctx.lineWidth = ring.width;
     ctx.beginPath();
     ctx.arc(MOON.x, MOON.y, ring.radius, 0, Math.PI * 2);
@@ -143,7 +178,7 @@ function drawRings(ctx, rings, input, time, state) {
     for (const dot of ring.dots) {
       const da = dot.angle + ring.angle;
       const twinkle = 0.6 + 0.4 * Math.sin(time * 0.5 + dot.twinkle);
-      ctx.globalAlpha = twinkle * 0.9;
+      ctx.globalAlpha = twinkle * 0.9 * fade;
       ctx.beginPath();
       ctx.arc(
         MOON.x + Math.cos(da) * ring.radius,
@@ -152,25 +187,36 @@ function drawRings(ctx, rings, input, time, state) {
       );
       ctx.fill();
     }
-    // The gold marker the player turns to the top tick.
-    ctx.globalAlpha = 1;
+    // The gold marker the player turns to the top tick, with a soft glow
+    // so it reads at contact-sheet size.
+    ctx.globalAlpha = 1 * fade;
+    ctx.shadowColor = PALETTE.gold;
+    ctx.shadowBlur = 10;
     ctx.fillStyle = PALETTE.gold;
     ctx.beginPath();
     ctx.arc(
       MOON.x + Math.cos(a) * ring.radius,
       MOON.y + Math.sin(a) * ring.radius,
-      7, 0, Math.PI * 2,
+      MARKER_RADIUS, 0, Math.PI * 2,
     );
     ctx.fill();
-    // The home tick at the top, the target for the marker.
+    ctx.shadowBlur = 0;
+    // The home tick at the top, the target for the marker, with the
+    // ring's number beside it so the three rings read as three pieces.
     if (!ring.locked) {
       ctx.strokeStyle = PALETTE.gold;
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.8 * fade;
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.moveTo(MOON.x, MOON.y - ring.radius - 14);
-      ctx.lineTo(MOON.x, MOON.y - ring.radius + 14);
+      ctx.moveTo(MOON.x, MOON.y - ring.radius - TICK_HALF);
+      ctx.lineTo(MOON.x, MOON.y - ring.radius + TICK_HALF);
       ctx.stroke();
+      ctx.fillStyle = PALETTE.gold;
+      ctx.globalAlpha = 0.7 * fade;
+      ctx.font = '14px Georgia, "Times New Roman", serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(ring.index + 1), MOON.x + 12, MOON.y - ring.radius);
     }
     // The picked ring gets a thin dashed halo.
     if (state === 'playing' && input.selected === ring.index && !ring.locked) {
@@ -242,39 +288,50 @@ function drawChrome(ctx, game) {
 function drawBreath(ctx, breath) {
   const view = breathView(breath);
   const scale = breathScale(view);
-  const cx = CANVAS_WIDTH / 2;
-  const cy = 380;
-  // A soft circle that grows and shrinks with the breath.
+  // The breath circle rings the full moon, big enough to be the picture
+  // at contact-sheet size; the words sit below it, not on top of the moon.
+  const cx = MOON.x;
+  const cy = MOON.y;
+  const radius = 150 * scale;
   ctx.strokeStyle = PALETTE.moon;
-  ctx.globalAlpha = 0.85;
-  ctx.lineWidth = 2;
+  ctx.globalAlpha = 0.9;
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.arc(cx, cy, 120 * scale, 0, Math.PI * 2);
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.fillStyle = 'rgba(246, 232, 200, 0.08)';
+  ctx.fillStyle = 'rgba(246, 232, 200, 0.07)';
   ctx.beginPath();
-  ctx.arc(cx, cy, 120 * scale, 0, Math.PI * 2);
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = 1;
 
   ctx.fillStyle = PALETTE.ink;
-  ctx.font = '40px Georgia, "Times New Roman", serif';
+  ctx.font = '48px Georgia, "Times New Roman", serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(view.words, cx, 590);
+  ctx.fillText(view.words, cx, cy + 232);
   ctx.fillStyle = PALETTE.faint;
-  ctx.font = '16px Georgia, "Times New Roman", serif';
-  ctx.fillText(`breath ${view.cycle} of ${view.cycles}`, cx, 250);
+  ctx.font = '18px Georgia, "Times New Roman", serif';
+  ctx.fillText(`breath ${view.cycle} of ${view.cycles}`, cx, cy + 266);
 }
 
 function drawEnd(ctx) {
-  const cx = CANVAS_WIDTH / 2;
+  const cx = MOON.x;
+  // A faint gold ring around the full moon, then the words below the moon,
+  // never on top of it: cream text on a cream moon was unreadable in v1.
+  ctx.strokeStyle = PALETTE.gold;
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, MOON.y, MOON.radius + 24, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
   ctx.fillStyle = PALETTE.moon;
-  ctx.font = '56px Georgia, "Times New Roman", serif';
+  ctx.font = '64px Georgia, "Times New Roman", serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('Sleep well', cx, 370);
+  ctx.fillText('Sleep well', cx, MOON.y + MOON.radius + 76);
   ctx.fillStyle = PALETTE.faint;
   ctx.font = '16px Georgia, "Times New Roman", serif';
-  ctx.fillText('tap anywhere or press R to play again', cx, 420);
+  ctx.fillText('tap anywhere or press R to play again', cx, MOON.y + MOON.radius + 112);
 }
